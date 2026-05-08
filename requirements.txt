@@ -13,3 +13,7 @@ soundfile>=0.12.1
 pyttsx3>=2.90
 numpy>=1.26.0
 requests>=2.32.0
+pyperclip>=1.8.2
+pillow>=10.0.0
+pygetwindow>=0.0.9
+pypdf>=4.0.0

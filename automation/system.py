@@ -47,3 +47,57 @@ def restart(confirm: bool = False) -> str:
     else:
         subprocess.Popen(["shutdown", "-r", "now"])
     return "Restart scheduled."
+
+
+def sleep_pc() -> str:
+    """Suspend the system."""
+    if sys.platform.startswith("win"):
+        subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+        return "Putting PC to sleep."
+    if sys.platform == "darwin":
+        subprocess.Popen(["pmset", "sleepnow"])
+        return "Sleeping."
+    subprocess.Popen(["systemctl", "suspend"])
+    return "Suspending."
+
+
+def hibernate() -> str:
+    """Hibernate the system."""
+    if sys.platform.startswith("win"):
+        subprocess.Popen(["shutdown", "/h"])
+        return "Hibernating."
+    return "Hibernate isn't supported on this OS."
+
+
+def set_brightness(level: int) -> str:
+    """Set screen brightness 0-100. Windows-only via WMI through PowerShell."""
+    pct = max(0, min(int(level), 100))
+    if sys.platform.startswith("win"):
+        ps = (
+            "$m=(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods); "
+            f"$m.WmiSetBrightness(1,{pct})"
+        )
+        try:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps],
+                check=True, capture_output=True, timeout=5,
+            )
+            return f"Brightness set to {pct}%."
+        except Exception as e:
+            return f"Brightness control failed: {e}"
+    return "Brightness control isn't wired for this OS."
+
+
+def empty_recycle_bin() -> str:
+    """Empty the Windows recycle bin."""
+    if not sys.platform.startswith("win"):
+        return "Not on Windows."
+    ps = "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            check=True, capture_output=True, timeout=15,
+        )
+        return "Recycle bin emptied."
+    except Exception as e:
+        return f"Failed: {e}"

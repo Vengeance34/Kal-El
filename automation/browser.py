@@ -189,6 +189,61 @@ def web_search(query: str) -> str:
     return f"__SEARCH__{q}"
 
 
+# Per-site search URL templates. {q} is the URL-encoded query.
+SEARCH_URLS: dict[str, str] = {
+    "youtube": "https://www.youtube.com/results?search_query={q}",
+    "yt": "https://www.youtube.com/results?search_query={q}",
+    "google": "https://www.google.com/search?q={q}",
+    "bing": "https://www.bing.com/search?q={q}",
+    "duckduckgo": "https://duckduckgo.com/?q={q}",
+    "ddg": "https://duckduckgo.com/?q={q}",
+    "github": "https://github.com/search?q={q}",
+    "stackoverflow": "https://stackoverflow.com/search?q={q}",
+    "wikipedia": "https://en.wikipedia.org/wiki/Special:Search?search={q}",
+    "wiki": "https://en.wikipedia.org/wiki/Special:Search?search={q}",
+    "amazon": "https://www.amazon.com/s?k={q}",
+    "amazon india": "https://www.amazon.in/s?k={q}",
+    "flipkart": "https://www.flipkart.com/search?q={q}",
+    "twitter": "https://x.com/search?q={q}",
+    "x": "https://x.com/search?q={q}",
+    "reddit": "https://www.reddit.com/search/?q={q}",
+    "spotify": "https://open.spotify.com/search/{q}",
+    "netflix": "https://www.netflix.com/search?q={q}",
+    "imdb": "https://www.imdb.com/find?q={q}",
+    "maps": "https://www.google.com/maps/search/{q}",
+    "google maps": "https://www.google.com/maps/search/{q}",
+    "ebay": "https://www.ebay.com/sch/i.html?_nkw={q}",
+    "linkedin": "https://www.linkedin.com/search/results/all/?keywords={q}",
+    "perplexity": "https://www.perplexity.ai/?q={q}",
+    "chatgpt": "https://chat.openai.com/?q={q}",
+    "leetcode": "https://leetcode.com/problemset/?search={q}",
+    "pypi": "https://pypi.org/search/?q={q}",
+    "npm": "https://www.npmjs.com/search?q={q}",
+    "mdn": "https://developer.mozilla.org/en-US/search?q={q}",
+}
+
+
+def search_in(site: str, query: str) -> str:
+    """Search a specific site (e.g. youtube, github, amazon)."""
+    s = (site or "").strip().lower().rstrip(".!?,")
+    q = (query or "").strip()
+    if not q:
+        return "Need something to search for."
+    template = SEARCH_URLS.get(s)
+    if not template:
+        # Unknown site → google with a 'site:' filter
+        url = f"https://www.google.com/search?q=site%3A{urllib.parse.quote(s)}+{urllib.parse.quote(q)}"
+        webbrowser.open(url)
+        return f"__SITE_SEARCH__{s}|{q}"
+    url = template.format(q=urllib.parse.quote(q))
+    webbrowser.open(url)
+    return f"__SITE_SEARCH__{s}|{q}"
+
+
+def youtube_search(query: str) -> str:
+    return search_in("youtube", query)
+
+
 def open_url(text: str) -> str:
     t = text.strip()
     if not t:

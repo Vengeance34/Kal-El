@@ -28,6 +28,13 @@ SEARCH = [
     "Pulling up results for '{x}'.",
 ]
 
+SITE_SEARCH = [
+    "Searching {site} for '{q}'.",
+    "On it — looking up '{q}' on {site}.",
+    "Pulling '{q}' from {site}.",
+    "{site} results for '{q}' coming up.",
+]
+
 REMINDER_OK = [
     "Got it, I'll remind you.",
     "Sure — reminder set.",
@@ -71,4 +78,8 @@ def humanize_action(raw: str) -> str:
         return pick(OPEN_URL, x=raw[len("__OPEN_URL__"):])
     if raw.startswith("__SEARCH__"):
         return pick(SEARCH, x=raw[len("__SEARCH__"):])
+    if raw.startswith("__SITE_SEARCH__"):
+        body = raw[len("__SITE_SEARCH__"):]
+        site, _, q = body.partition("|")
+        return pick(SITE_SEARCH, site=site or "the site", q=q)
     return raw

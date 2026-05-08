@@ -1,7 +1,8 @@
-"""Voice I/O — STT via Groq Whisper, TTS via Piper or pyttsx3 fallback."""
+"""Voice I/O — STT via Groq Whisper, TTS via Piper / PowerShell SAPI / pyttsx3."""
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,16 +14,15 @@ FRAME_MS = 30
 FRAME_SAMPLES = SAMPLERATE * FRAME_MS // 1000
 
 
+# =========================================================================
+# STT (mic capture + Groq Whisper)
+# =========================================================================
 def record_until_silence(
     max_seconds: float = 15.0,
     silence_seconds: float = 1.2,
     start_timeout: float = 6.0,
 ) -> bytes | None:
-    """Record from mic until trailing silence is detected.
-
-    Returns WAV bytes, or None if no speech happened within start_timeout.
-    Uses simple RMS-based VAD with ambient calibration.
-    """
+    """Record from mic until trailing silence. Returns WAV bytes or None."""
     import numpy as np
     import sounddevice as sd
     import soundfile as sf
@@ -99,64 +99,108 @@ def stt_whisper(wav_bytes: bytes) -> str:
         Path(path).unlink(missing_ok=True)
 
 
-# ---- TTS ----------------------------------------------------------------
-_pyttsx_engine = None
-_tts_backend: str | None = None  # cached backend name once probed
+# =========================================================================
+# TTS — PowerShell SAPI primary on Windows (most reliable),
+# Piper if configured, pyttsx3 as last-resort fallback.
+# =========================================================================
+_tts_backend: str | None = None
 _tts_last_error: str | None = None
+_tts_voice_hint: str = ""   # substring matched against installed SAPI voice name
+
+
+def set_voice(name_substring: str) -> str:
+    """Set preferred SAPI voice by name substring (e.g. 'David', 'Zira', 'George')."""
+    global _tts_voice_hint
+    _tts_voice_hint = (name_substring or "").strip()
+    return f"Voice preference: '{_tts_voice_hint}'." if _tts_voice_hint else "Voice preference cleared."
+
+
+def list_voices() -> str:
+    """List installed SAPI voices on Windows."""
+    if os.name != "nt":
+        return "(SAPI voice listing is Windows-only)"
+    ps = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }"
+    )
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            check=True, capture_output=True, text=True, timeout=10,
+        )
+        return r.stdout.strip() or "(no voices found)"
+    except Exception as e:
+        return f"Voice listing failed: {e}"
 
 
 def tts_status() -> str:
-    """Human-readable status of which TTS backend will be used."""
     backend = _probe_backend()
-    if backend == "piper":
-        return "TTS: Piper"
-    if backend == "pyttsx3":
-        return "TTS: pyttsx3 (Windows SAPI)"
-    if backend == "powershell":
-        return "TTS: PowerShell SAPI fallback"
-    return f"TTS: disabled — {_tts_last_error or 'no backend available'}"
+    label = {
+        "piper": "Piper",
+        "powershell": "Windows SAPI (PowerShell)",
+        "pyttsx3": "pyttsx3",
+    }.get(backend or "", "disabled")
+    if backend is None:
+        return f"TTS: disabled — {_tts_last_error or 'no backend available'}"
+    extra = f" — last error: {_tts_last_error}" if _tts_last_error else ""
+    return f"TTS: {label}{extra}"
 
 
 def speak(text: str) -> bool:
-    """Speak text. Returns True if anything actually played.
-
-    Tries: Piper → pyttsx3 → PowerShell SAPI (Windows). Errors are surfaced
-    via _tts_last_error rather than swallowed silently.
-    """
+    """Speak text. Returns True if anything actually played."""
     global _tts_last_error
     if not text:
         return False
+    text = text.strip()
+    if not text:
+        return False
+
     backend = _probe_backend()
-    try:
-        if backend == "piper":
-            _piper_speak(text)
-            return True
-        if backend == "pyttsx3":
-            _pyttsx_speak(text)
-            return True
-        if backend == "powershell":
-            _powershell_speak(text)
-            return True
-    except Exception as e:
-        _tts_last_error = f"{backend} failed: {e}"
-        # try the next fallback once
-        if backend == "pyttsx3":
-            try:
+    order: list[str] = []
+    if backend:
+        order.append(backend)
+    # always have PowerShell as a safety net on Windows
+    if os.name == "nt" and "powershell" not in order:
+        order.append("powershell")
+    if "pyttsx3" not in order:
+        order.append("pyttsx3")
+
+    for b in order:
+        try:
+            if b == "piper":
+                _piper_speak(text)
+            elif b == "powershell":
                 _powershell_speak(text)
-                return True
-            except Exception as e2:
-                _tts_last_error = f"pyttsx3 failed: {e}; powershell failed: {e2}"
+            elif b == "pyttsx3":
+                _pyttsx_speak(text)
+            else:
+                continue
+            return True
+        except Exception as e:
+            _tts_last_error = f"{b} failed: {e}"
+            continue
     return False
 
 
 def _probe_backend() -> str | None:
-    """Return the first TTS backend that looks usable. Cached."""
+    """Pick best available backend. Cached after first probe."""
     global _tts_backend, _tts_last_error
     if _tts_backend is not None:
         return _tts_backend
 
+    forced = (os.getenv("TTS_BACKEND") or "").strip().lower()
+    if forced in {"piper", "powershell", "pyttsx3"}:
+        _tts_backend = forced
+        return _tts_backend
+
     if config.piper_exe and config.piper_voice:
         _tts_backend = "piper"
+        return _tts_backend
+
+    # PowerShell SAPI is preferred on Windows: no engine state, no install.
+    if os.name == "nt":
+        _tts_backend = "powershell"
         return _tts_backend
 
     try:
@@ -167,13 +211,6 @@ def _probe_backend() -> str | None:
     except Exception as e:
         _tts_last_error = f"pyttsx3 unavailable: {e}"
 
-    import sys
-
-    if sys.platform.startswith("win"):
-        _tts_backend = "powershell"
-        return _tts_backend
-
-    _tts_backend = None
     return None
 
 
@@ -196,24 +233,22 @@ def _piper_speak(text: str) -> None:
         Path(out).unlink(missing_ok=True)
 
 
-def _pyttsx_speak(text: str) -> None:
-    global _pyttsx_engine
-    if _pyttsx_engine is None:
-        import pyttsx3
-
-        _pyttsx_engine = pyttsx3.init()
-        _pyttsx_engine.setProperty("rate", 185)
-        _pyttsx_engine.setProperty("volume", 1.0)
-    _pyttsx_engine.say(text)
-    _pyttsx_engine.runAndWait()
-
-
 def _powershell_speak(text: str) -> None:
-    """Windows-only fallback using built-in System.Speech via PowerShell."""
+    """Windows: built-in System.Speech via PowerShell. Fresh process each call → reliable."""
     safe = text.replace("'", "''")
+    voice_select = ""
+    if _tts_voice_hint:
+        hint = _tts_voice_hint.replace("'", "''")
+        voice_select = (
+            "$pick = $s.GetInstalledVoices() | "
+            f"Where-Object {{ $_.VoiceInfo.Name -like '*{hint}*' }} | "
+            "Select-Object -First 1; "
+            "if ($pick) { $s.SelectVoice($pick.VoiceInfo.Name); }"
+        )
     ps_cmd = (
         "Add-Type -AssemblyName System.Speech; "
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        f"{voice_select} "
         "$s.Rate = 1; "
         f"$s.Speak('{safe}');"
     )
@@ -221,5 +256,23 @@ def _powershell_speak(text: str) -> None:
         ["powershell", "-NoProfile", "-Command", ps_cmd],
         check=True,
         capture_output=True,
-        timeout=60,
+        timeout=120,
     )
+
+
+def _pyttsx_speak(text: str) -> None:
+    """Fresh engine per call — avoids the 'speaks once then dies' bug."""
+    import pyttsx3
+
+    engine = pyttsx3.init()
+    try:
+        engine.setProperty("rate", 185)
+        engine.setProperty("volume", 1.0)
+        engine.say(text)
+        engine.runAndWait()
+    finally:
+        try:
+            engine.stop()
+        except Exception:
+            pass
+        del engine
